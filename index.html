@@ -1790,6 +1790,7 @@
             <span id="goalProgressLeft">0.0 / 10.0 hrs</span>
             <span id="goalProgressRight">0%</span>
           </div>
+          <p class="section-sub" id="goalPaceHint" style="margin-top:8px;font-size:0.85rem;font-weight:700;color:var(--accent);"></p>
         </div>
 
         <div class="solid-card">
@@ -1955,13 +1956,13 @@
       </div>
     </section>
 
-    <!-- BONUS: FOCUS TIMER & STREAK -->
-    <section id="focus-timer" data-pip-side="left" data-pip-tip="Bonus Timer: Try a 25-minute sprint, then log it straight to your history!">
+    <!-- BONUS: FOCUS TIMER, STREAK & EXAM COUNTDOWN -->
+    <section id="focus-timer" data-pip-side="left" data-pip-tip="Bonus Tools: Try a 25-minute sprint, keep your streak alive, and track your next exam!">
       <div class="section-header" data-reveal>
         <div class="section-title-group">
-          <span class="feature-badge bonus">Bonus • Focus Timer &amp; Study Streak</span>
-          <h2>Sprint Timer &amp; Consistency</h2>
-          <p class="section-sub">Stay locked in for 25 minutes and keep your daily streak alive.</p>
+          <span class="feature-badge bonus">Bonus • Focus Timer, Streak &amp; Exam Countdown</span>
+          <h2>Sprint Timer, Streak &amp; Exam Countdown</h2>
+          <p class="section-sub">Stay locked in for 25 minutes, keep your daily streak alive, and count down to your next test.</p>
         </div>
       </div>
 
@@ -2004,6 +2005,28 @@
             <p style="margin:6px 0 0;font-size:0.86rem;color:#78350f;font-weight:600;" id="bonusStreakDetail">
               Log at least one session per day to build your streak.
             </p>
+          </div>
+
+          <div class="streak-box" style="background:linear-gradient(135deg,#eef2ff,#e0f2fe);border-color:#c7d2fe;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div>
+                <div style="font-size:0.78rem;font-weight:800;text-transform:uppercase;color:#3730a3;">Exam Countdown</div>
+                <div style="font-size:1.25rem;font-weight:900;color:#1e1b4b;" id="examCountdownValue">⏳ No exam set</div>
+              </div>
+              <span style="font-size:1.75rem;" aria-hidden="true">📅</span>
+            </div>
+            <p style="margin:4px 0 10px;font-size:0.85rem;color:#312e81;font-weight:600;" id="examCountdownDetail">
+              Add an upcoming exam date to pace your revision.
+            </p>
+            <form id="examForm" class="goal-form-row" style="margin:0;" novalidate>
+              <label for="examNameInput" style="position:absolute;left:-9999px;">Exam name</label>
+              <input type="text" id="examNameInput" placeholder="Exam name (e.g. Science Test)" style="flex:1 1 140px;padding:8px 10px;font-size:0.86rem;" />
+              <label for="examDateInput" style="position:absolute;left:-9999px;">Exam date</label>
+              <input type="date" id="examDateInput" style="flex:0 1 145px;padding:8px 10px;font-size:0.86rem;" />
+              <button type="submit" class="btn btn-primary btn-sm">Set</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="examClearBtn">Clear</button>
+            </form>
+            <div class="form-error" id="examError" role="alert" style="margin-top:8px;"></div>
           </div>
         </div>
       </div>
@@ -2143,6 +2166,7 @@
       const KEYS = {
         ENTRIES: "studysprint_entries_v1",
         GOAL: "studysprint_goal_hours_v1",
+        EXAM: "studysprint_exam_v1",
         INIT: "studysprint_initialized_v1"
       };
 
@@ -2275,29 +2299,41 @@
          ======================== */
       let entries = [];
       let goalHours = 10;
+      let examInfo = null;
       let chartRange = "week"; // "week" | "all"
       let formConfidence = 3;
       let editConfidence = 3;
+
+      function createSampleExam() {
+        return {
+          name: "Science & Maths Unit Test",
+          date: offsetDateStr(14)
+        };
+      }
 
       function loadState() {
         try {
           const initialized = localStorage.getItem(KEYS.INIT);
           const rawEntries = localStorage.getItem(KEYS.ENTRIES);
           const rawGoal = localStorage.getItem(KEYS.GOAL);
+          const rawExam = localStorage.getItem(KEYS.EXAM);
 
           if (!initialized) {
             entries = createSampleEntries();
             goalHours = 10;
+            examInfo = createSampleExam();
             saveState();
           } else {
             entries = rawEntries ? JSON.parse(rawEntries) : [];
             if (!Array.isArray(entries)) entries = [];
             const g = parseFloat(rawGoal);
             goalHours = Number.isFinite(g) && g > 0 ? g : 10;
+            examInfo = rawExam ? JSON.parse(rawExam) : null;
           }
         } catch (err) {
           entries = createSampleEntries();
           goalHours = 10;
+          examInfo = createSampleExam();
         }
       }
 
@@ -2306,6 +2342,11 @@
           localStorage.setItem(KEYS.INIT, "1");
           localStorage.setItem(KEYS.ENTRIES, JSON.stringify(entries));
           localStorage.setItem(KEYS.GOAL, String(goalHours));
+          if (examInfo) {
+            localStorage.setItem(KEYS.EXAM, JSON.stringify(examInfo));
+          } else {
+            localStorage.removeItem(KEYS.EXAM);
+          }
         } catch (err) {
           showToast("Warning: Could not save to browser storage.");
         }
@@ -2348,12 +2389,14 @@
 
         entries.forEach((e) => {
           const subj = e.subject.trim();
+          const conf = Number(e.confidence || 0);
           if (!bySubjectAll[subj]) {
-            bySubjectAll[subj] = { minutes: 0, confSum: 0, count: 0, latestDate: e.date };
+            bySubjectAll[subj] = { minutes: 0, confSum: 0, minConf: conf, count: 0, latestDate: e.date };
           }
           const rec = bySubjectAll[subj];
           rec.minutes += Number(e.minutes || 0);
-          rec.confSum += Number(e.confidence || 0);
+          rec.confSum += conf;
+          if (conf < rec.minConf) rec.minConf = conf;
           rec.count += 1;
           if (e.date > rec.latestDate) rec.latestDate = e.date;
         });
@@ -2363,7 +2406,7 @@
           bySubjectWeek[subj] = (bySubjectWeek[subj] || 0) + Number(e.minutes || 0);
         });
 
-        // Weakest subject: lowest average confidence (tie-breaker: fewer minutes)
+        // Weakest subject: lowest average confidence (tie-breaker: lowest recorded confidence, then fewer minutes)
         let weakest = null;
         Object.keys(bySubjectAll).forEach((subj) => {
           const info = bySubjectAll[subj];
@@ -2371,9 +2414,11 @@
           if (
             !weakest ||
             avgConf < weakest.avgConf - 0.001 ||
-            (Math.abs(avgConf - weakest.avgConf) <= 0.001 && info.minutes < weakest.minutes)
+            (Math.abs(avgConf - weakest.avgConf) <= 0.001 &&
+              (info.minConf < weakest.minConf ||
+                (info.minConf === weakest.minConf && info.minutes < weakest.minutes)))
           ) {
-            weakest = { subject: subj, avgConf, minutes: info.minutes, count: info.count };
+            weakest = { subject: subj, avgConf, minConf: info.minConf, minutes: info.minutes, count: info.count };
           }
         });
 
@@ -2458,6 +2503,7 @@
         // F5 Stat Cards
         document.getElementById("statWeekHours").textContent = stats.weekHours.toFixed(1) + " h";
         document.getElementById("statWeekSessions").textContent =
+          stats.weekMinutes + " min • " +
           stats.weekEntries.length + (stats.weekEntries.length === 1 ? " session in last 7 days" : " sessions in last 7 days");
 
         document.getElementById("statGoalValue").textContent = goalHours.toFixed(1) + " h";
@@ -2466,7 +2512,7 @@
         if (stats.weakest) {
           document.getElementById("statWeakSubject").textContent = stats.weakest.subject;
           document.getElementById("statWeakScore").textContent =
-            "Avg confidence: " + stats.weakest.avgConf.toFixed(1) + " / 5";
+            "Avg: " + stats.weakest.avgConf.toFixed(1) + " / 5 (Lowest: " + stats.weakest.minConf + ")";
         } else {
           document.getElementById("statWeakSubject").textContent = "—";
           document.getElementById("statWeakScore").textContent = "Log sessions to detect";
@@ -2498,6 +2544,37 @@
           stats.weekHours.toFixed(1) + " / " + goalHours.toFixed(1) + " hrs";
         document.getElementById("goalProgressRight").textContent = stats.goalPct + "%";
         document.getElementById("goalHoursInput").value = goalHours;
+        const paceLeft = goalHours - stats.weekHours;
+        document.getElementById("goalPaceHint").textContent =
+          paceLeft > 0.05
+            ? "Pace tip: ~" + (paceLeft / 7).toFixed(1) + " h/day over a 7-day week (" + paceLeft.toFixed(1) + " hrs remaining)."
+            : "Weekly target achieved — awesome momentum!";
+
+        // Bonus Exam Countdown
+        const examValEl = document.getElementById("examCountdownValue");
+        const examDetEl = document.getElementById("examCountdownDetail");
+        if (examInfo && examInfo.name && parseLocalDate(examInfo.date)) {
+          const daysLeft = diffDays(stats.today, examInfo.date);
+          document.getElementById("examNameInput").value = examInfo.name;
+          document.getElementById("examDateInput").value = examInfo.date;
+          if (daysLeft > 0) {
+            examValEl.textContent = "⏳ " + daysLeft + (daysLeft === 1 ? " day" : " days") + " left — " + examInfo.name;
+            examDetEl.textContent =
+              "Exam date: " + examInfo.date +
+              (stats.weakest ? " • Focus on " + stats.weakest.subject + " first!" : "");
+          } else if (daysLeft === 0) {
+            examValEl.textContent = "🎯 Today is " + examInfo.name + "!";
+            examDetEl.textContent = "You've prepared for this — do a calm quick review.";
+          } else {
+            examValEl.textContent = "✅ " + examInfo.name + " finished";
+            examDetEl.textContent = "Set your next upcoming exam date below.";
+          }
+        } else {
+          examValEl.textContent = "⏳ No exam set";
+          examDetEl.textContent = "Add an upcoming exam date to pace your revision.";
+          document.getElementById("examNameInput").value = "";
+          document.getElementById("examDateInput").value = "";
+        }
 
         // Subject Hours Chart
         const chartEl = document.getElementById("subjectChart");
@@ -2547,7 +2624,7 @@
           dateIcon.textContent = "⏰";
           const dLabel = stats.neglected.daysAgo === 1 ? "1 day" : stats.neglected.daysAgo + " days";
           dateMsg.textContent =
-            "You haven't studied " + stats.neglected.subject + " for " + dLabel + " — time to revise " + stats.neglected.subject + "!";
+            "You haven't studied " + stats.neglected.subject + " for " + dLabel + ". Time to revise it!";
         } else {
           dateCard.className = "alert-bubble good";
           dateIcon.textContent = "✅";
@@ -2613,6 +2690,11 @@
           "Showing " + filtered.length + " of " + entries.length + (entries.length === 1 ? " session" : " sessions");
 
         const listEl = document.getElementById("historyList");
+        if (fromDate && toDate && fromDate > toDate) {
+          listEl.innerHTML =
+            '<div class="empty-state">Invalid date range: <strong>From Date</strong> is after <strong>To Date</strong>. Click <strong>Reset Filters</strong> or adjust the dates.</div>';
+          return;
+        }
         if (filtered.length === 0) {
           listEl.innerHTML =
             entries.length === 0
@@ -2660,6 +2742,12 @@
       function validateEntryInputs(date, subject, topic, minutesRaw, confidence) {
         if (!date || !parseLocalDate(date)) {
           return "Please choose a valid date.";
+        }
+        if (date > todayStr()) {
+          return "Future dates are not allowed — please select today or an earlier date.";
+        }
+        if (date < "2000-01-01") {
+          return "Please enter a valid date (year 2000 or later).";
         }
         if (!subject || !subject.trim()) {
           return "Please enter a subject.";
@@ -2722,6 +2810,9 @@
          ======================== */
       const entryDateInput = document.getElementById("entryDate");
       entryDateInput.value = todayStr();
+      entryDateInput.max = todayStr();
+      document.getElementById("editDate").max = todayStr();
+      document.getElementById("examDateInput").min = todayStr();
 
       document.querySelectorAll("[data-pick-subject]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -2910,9 +3001,52 @@
       document.getElementById("restoreSampleBtn").addEventListener("click", () => {
         entries = createSampleEntries();
         goalHours = 10;
+        examInfo = createSampleExam();
         saveState();
         renderAll();
         showToast("Sample study data restored!");
+      });
+
+      document.getElementById("examForm").addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const errEl = document.getElementById("examError");
+        const name = document.getElementById("examNameInput").value.trim();
+        const date = document.getElementById("examDateInput").value;
+        if (!name) {
+          errEl.textContent = "Please enter an exam name.";
+          errEl.classList.add("visible");
+          return;
+        }
+        if (!date || !parseLocalDate(date)) {
+          errEl.textContent = "Please choose a valid exam date.";
+          errEl.classList.add("visible");
+          return;
+        }
+        if (date < todayStr()) {
+          errEl.textContent = "Please choose today or a future exam date.";
+          errEl.classList.add("visible");
+          return;
+        }
+        errEl.classList.remove("visible");
+        examInfo = { name, date };
+        saveState();
+        renderAll();
+        showToast("Exam countdown saved: " + name);
+      });
+
+      document.getElementById("examClearBtn").addEventListener("click", () => {
+        examInfo = null;
+        document.getElementById("examError").classList.remove("visible");
+        saveState();
+        renderAll();
+        showToast("Exam countdown cleared.");
+      });
+
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          if (editModal.classList.contains("open")) closeEditModal();
+          if (pipChatPanel.classList.contains("open")) closePipChat();
+        }
       });
 
       document.getElementById("clearAllBtn").addEventListener("click", () => {
@@ -3325,12 +3459,19 @@
           const weak = stats.weakest ? stats.weakest.subject + " (avg confidence " + stats.weakest.avgConf.toFixed(1) + "/5)" : "your lowest-confidence topic";
           const neg = stats.neglected ? stats.neglected.subject + " (last studied " + stats.neglected.daysAgo + " days ago)" : "a quick review topic";
           const remHrs = Math.max(0, goalHours - stats.weekHours).toFixed(1);
+          let examLine = "";
+          if (examInfo && examInfo.name && parseLocalDate(examInfo.date)) {
+            const dLeft = diffDays(stats.today, examInfo.date);
+            if (dLeft >= 0) {
+              examLine = "\nCountdown: " + dLeft + (dLeft === 1 ? " day" : " days") + " until " + examInfo.name + ".";
+            }
+          }
           return (
             "📅 Pip's Study Plan for Today:\n" +
             "1) Priority Sprint (25 min): Tackle " + weak + " with active practice problems.\n" +
             "2) 5-min Break: Stand up, hydrate, rest your eyes.\n" +
             "3) Revision Block (25 min): Refresh " + neg + " so nothing goes stale.\n\n" +
-            "Goal check: " + remHrs + " hrs left for this week's " + goalHours + "h target. Say \"start 25 min timer\" to begin Block 1!"
+            "Goal check: " + remHrs + " hrs left for this week's " + goalHours + "h target." + examLine + " Say \"start 25 min timer\" to begin Block 1!"
           );
         }
 
